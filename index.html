@@ -1,26 +1,660 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>多平台视频数据看板</title><style>
-:root{font-family:system-ui,'Microsoft YaHei',sans-serif;color:#1d2c27;background:#f4f6f3}*{box-sizing:border-box}body{margin:0}header{background:#193c31;color:white;padding:28px max(24px,calc((100vw - 1300px)/2))}header h1{margin:0;font-size:26px}header p{margin:8px 0 0;color:#c2d9ce;font-size:14px}.wrap{max-width:1300px;margin:auto;padding:24px}.tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:22px}button,.button{border:0;border-radius:9px;padding:10px 15px;background:#245c47;color:white;cursor:pointer;font:inherit;text-decoration:none;display:inline-block}button:hover,.button:hover{opacity:.88}.tab{background:white;color:#40554c}.tab.active{background:#245c47;color:white}.section{display:none}.section.active{display:block}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.card{background:white;border:1px solid #e5ebe6;border-radius:16px;padding:20px;margin-bottom:15px}.grid .card{margin:0}.label{font-size:13px;color:#708078}.big{font-size:30px;font-weight:700;margin:8px 0}.muted{color:#718078;font-size:13px;line-height:1.7}h2{font-size:21px;margin:8px 0 16px}h3{margin:0 0 10px;font-size:16px}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}.row>*{flex:1;min-width:150px}label{display:block;font-size:13px;color:#4f6259;margin:9px 0 5px}input,select,textarea{width:100%;padding:10px;border:1px solid #d8e2da;border-radius:8px;font:inherit;background:white}textarea{min-height:65px}a{color:#24684d}table{border-collapse:collapse;width:100%;min-width:850px;font-size:14px}th,td{text-align:left;padding:12px 9px;border-bottom:1px solid #edf1ed}th{color:#6d7d73;font-weight:500}.scroll{overflow:auto}.pill{display:inline-block;background:#eef5ef;border-radius:99px;padding:4px 10px;font-size:12px}.notice{background:#e9f4e9;padding:12px;border-radius:10px;color:#315c41;margin:12px 0;line-height:1.6}.error{background:#fff0ec;color:#9d3d2b}.hide{display:none}.small{font-size:12px}.links{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.wide{grid-column:span 3}@media(max-width:760px){.grid{grid-template-columns:1fr}.wide{grid-column:auto}.wrap{padding:16px}header{padding:24px 16px}}
-</style></head><body><header><h1>多平台视频数据看板</h1><p>把三个平台的账号与作品数据，放在一个地方查看</p></header><main class="wrap"><nav class="tabs"><button class="tab active" data-tab="overview">数据总览</button><button class="tab" data-tab="posts">作品列表</button></nav><div id="message" class="notice hide"></div>
-<section class="section active" id="overview"><div class="row"><div><h2>数据总览</h2><button id="syncBtn">更新平台数据</button><div id="syncStatus" class="muted"></div><p class="muted">展示每条作品最新一次记录的累计数据；缺失指标不计入合计。</p></div><div><label>平台筛选</label><select id="platformFilter"><option value="">全部平台</option><option>抖音</option><option>视频号</option><option>小红书</option></select></div></div><div id="filterNotice" class="notice hide"></div><div id="summary" class="grid"></div><h2 style="margin-top:26px">平台入口</h2><p class="muted">点击打开对应平台的创作者中心，在当前浏览器中登录。</p><div id="accountCards" class="grid"></div><div class="card" style="margin-top:16px"><h3>跨平台作品对比</h3><p class="muted">跨平台作品关联功能将在后续完善。</p><div id="groups"></div></div></section>
-<section class="section" id="posts"><div class="row"><div><h2>作品列表</h2><p class="muted">直接显示当前所选平台已获取的作品数据。</p></div><div><label for="postPlatformFilter">平台筛选</label><select id="postPlatformFilter"><option value="">全部平台</option><option>抖音</option><option>视频号</option><option>小红书</option></select></div></div><div class="card"><p class="muted">作品数据来自已登录的创作者后台，点击作品名称查看历史快照。</p><div class="scroll"><table><thead><tr><th>作品</th><th>平台 / 账号</th><th>发布时间</th><th>播放</th><th>点赞</th><th>评论</th><th>收藏</th><th>分享</th><th>采集时间</th></tr></thead><tbody id="postRows"></tbody></table></div><div id="history"></div></div></section>
-</main><script>
-const platforms=['抖音','视频号','小红书']; let state={snapshots:[]}, pending=[];
-const $=s=>document.querySelector(s); const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); const fmt=n=>n==null?'—':Number(n).toLocaleString('zh-CN');
-function alertMsg(s,bad=false){let x=$('#message');x.textContent=s;x.className='notice'+(bad?' error':'');window.scrollTo({top:0,behavior:'smooth'})}
-async function api(path,data){let r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});let j=await r.json();if(!r.ok)throw Error(j.error||'操作失败');return j}
-function latest(){let m=new Map; for(const s of state.snapshots){let k=JSON.stringify([s.platform,s.account,s.post_id]);if(!m.has(k))m.set(k,s)}return [...m.values()]}
-function switchTab(id){document.querySelectorAll('.section').forEach(x=>x.classList.toggle('active',x.id===id));document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.tab===id))}
-document.querySelectorAll('.tab').forEach(x=>x.onclick=()=>switchTab(x.dataset.tab));
-async function refresh(){state=await(await fetch('/api/data')).json();render()}
-function render(){let rows=latest(), selected=$('#platformFilter').value;$('#postPlatformFilter').value=selected;let filtered=rows.filter(x=>!selected||x.platform===selected);let notice=$('#filterNotice');notice.classList.toggle('hide',filtered.length>0);notice.textContent=selected?`${selected}暂无已采集的作品数据，请先在 ego lite 中登录该平台，并点击“更新平台数据”。`:'暂无已采集的作品数据，请先登录平台并点击“更新平台数据”。';let metrics=[['作品数',filtered.length],...['views','likes','comments','collects','shares'].map((k,i)=>{let vals=filtered.filter(r=>r[k]!=null);return [['累计播放','累计点赞','累计评论','累计收藏','累计分享'][i],vals.length?vals.reduce((a,r)=>a+r[k],0):null]})];$('#summary').innerHTML=metrics.map(([n,v])=>`<div class="card"><div class="label">${n}</div><div class="big">${fmt(v)}</div><div class="muted">${n==='作品数'?'按平台作品去重':'最新快照 · 可用数据合计'}</div></div>`).join('');
-const urls={'抖音':'https://creator.douyin.com/creator-micro/home','视频号':'https://channels.weixin.qq.com/','小红书':'https://creator.xiaohongshu.com/'};
-$('#accountCards').innerHTML=platforms.map(p=>`<div class="card"><span class="pill">${p}</span><h3 style="margin-top:14px">${p}账号</h3><a class="button" href="${urls[p]}" target="_blank" rel="noopener noreferrer">打开创作者中心 ↗</a></div>`).join('');
-$('#syncStatus').textContent=(state.sync?.message||'')+' '+Object.entries(state.sync?.results||{}).map(([k,v])=>`${k}：${v}`).join('；');$('#syncBtn').disabled=!!state.sync?.running;
-let gs={};for(let r of rows)if(r.work_group)(gs[r.work_group]??=[]).push(r);$('#groups').innerHTML=Object.keys(gs).length?Object.entries(gs).map(([name,items])=>`<p><strong>${esc(name)}</strong>　${items.map(r=>`${esc(r.platform)}：${fmt(r.views)} 播放`).join('　 /　')}</p>`).join(''):'<p class="muted">暂无分组，跨平台关联功能将在后续完善。</p>';renderPosts()}
-function renderPosts(){let selected=$('#platformFilter').value;let rows=latest().filter(r=>!selected||r.platform===selected).sort((a,b)=>b.published_at.localeCompare(a.published_at));$('#postRows').innerHTML=rows.length?rows.map(r=>`<tr><td><a href="#" data-id="${r.id}" class="history-link">${esc(r.title)}</a>${r.url?`<br><a class="small" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">打开作品 ↗</a>`:''}</td><td>${esc(r.platform)}<br><span class="muted">${esc(r.account)}</span></td><td>${esc(r.published_at)}</td>${['views','likes','comments','collects','shares'].map(k=>`<td>${fmt(r[k])}</td>`).join('')}<td>${esc(r.captured_at.replace('T',' '))}</td></tr>`).join(''):'<tr><td colspan="9" class="muted">当前平台暂无已采集的作品数据，请先登录对应平台并更新数据。</td></tr>';document.querySelectorAll('.history-link').forEach(x=>x.onclick=e=>{e.preventDefault();let r=state.snapshots.find(v=>v.id==x.dataset.id), h=state.snapshots.filter(v=>v.platform===r.platform&&v.account===r.account&&v.post_id===r.post_id);$('#history').innerHTML=`<h3 style="margin-top:24px">${esc(r.title)} · 历史快照</h3><p class="muted">记录的是采集时的累计值，两次记录之间的变化不代表逐日数据。</p><div class="scroll"><table><tr><th>采集时间</th><th>播放</th><th>点赞</th><th>评论</th><th>收藏</th><th>分享</th></tr>${h.map(v=>`<tr><td>${esc(v.captured_at.replace('T',' '))}</td>${['views','likes','comments','collects','shares'].map(k=>`<td>${fmt(v[k])}</td>`).join('')}</tr>`).join('')}</table></div>`;$('#history').scrollIntoView({behavior:'smooth'})})}
-$('#platformFilter').addEventListener('change',()=>{$('#history').innerHTML='';render()});
-$('#postPlatformFilter').addEventListener('change',e=>{$('#platformFilter').value=e.target.value;$('#history').innerHTML='';render()});
-$('#syncBtn').onclick=async()=>{try{await api('/api/sync',{});await refresh()}catch(e){alertMsg(e.message,true)}};
-setInterval(()=>refresh().catch(()=>{}),5000);
-refresh().catch(e=>alertMsg('加载失败：'+e.message,true));
-</script></body></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f5fb">
+  <title>多平台视频数据看板</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: Inter, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+      color: #191933;
+      background: #f6f5fb;
+      --muted: #686780;
+      --purple: #653fe0;
+      --line: #ecebf4;
+      --surface: #fff;
+      --shadow: 0 4px 20px #21114b09;
+      --hero-image: url("data:image/webp;base64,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");
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; min-width: 300px; }
+    button, input, select { font: inherit; }
+    button { cursor: pointer; }
+    button:disabled { cursor: wait; opacity: .6; }
+    a { color: var(--purple); }
+    :focus-visible { outline: 2px solid var(--purple); outline-offset: 3px; }
+    [hidden] { display: none !important; }
+    h1, h2, h3, p { margin: 0; }
+    h2 { font-size: 18px; letter-spacing: -.025em; }
+    h3 { font-size: 15px; }
+    p { line-height: 1.6; }
+    .muted { color: var(--muted); font-size: 13px; }
+    .icon { width: 19px; height: 19px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+
+    .shell { display: grid; grid-template-columns: 218px minmax(0, 1fr); min-height: 100vh; }
+    .sidebar { background: #fff; border-right: 1px solid var(--line); padding: 31px 17px 20px; display: flex; flex-direction: column; gap: 35px; }
+    .brand { display: flex; gap: 11px; align-items: center; padding: 0 8px; font-weight: 750; font-size: 16px; white-space: nowrap; }
+    .brand-mark { display: grid; place-items: center; width: 37px; height: 37px; border-radius: 12px; color: #fff; background: linear-gradient(145deg, #ad8aff, #6a46e7 78%); box-shadow: 0 4px 12px #764aee3e; }
+    .nav { display: grid; gap: 5px; }
+    .nav button { display: flex; align-items: center; gap: 11px; background: transparent; border: 0; color: #5e5c76; text-align: left; border-radius: 10px; padding: 12px; font-size: 14px; white-space: nowrap; }
+    .nav button:hover { background: #f6f4ff; }
+    .nav button[aria-current="page"] { background: #efebfd; color: #5930cd; font-weight: 700; }
+    .local { display: flex; align-items: center; gap: 8px; margin-top: auto; padding: 11px 9px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+    .local::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #14a78d; }
+
+    main { min-width: 0; width: 100%; max-width: 1610px; margin: 0 auto; padding: 26px 30px 40px; }
+    .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 14px; margin-bottom: 17px; }
+    .toolbar-actions { display: flex; align-items: center; gap: 8px; }
+    .page-name { font-weight: 730; font-size: 15px; }
+    .select, .search { color: #35314e; border: 1px solid #e1dfeb; border-radius: 9px; background: #fff; min-height: 38px; padding: 8px 11px; font-size: 13px; }
+    .select { max-width: 100%; }
+    .primary { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 38px; border-radius: 9px; border: 0; color: #fff; background: linear-gradient(125deg, #8058f4, #643cdb); padding: 8px 13px; font-weight: 700; font-size: 13px; white-space: nowrap; box-shadow: 0 3px 8px #6e43e82b; }
+    .primary:hover:not(:disabled) { background: #5930cf; }
+    .primary .icon { width: 15px; height: 15px; }
+    .status { display: flex; gap: 8px 14px; flex-wrap: wrap; align-items: baseline; font-size: 12px; color: var(--muted); margin: 0 0 15px; }
+    .status summary { cursor: pointer; color: var(--purple); }
+    .status ul { margin: 7px 0 0; padding-left: 21px; line-height: 1.6; }
+
+    .hero { isolation: isolate; position: relative; overflow: hidden; min-height: 202px; display: flex; align-items: center; margin-bottom: 20px; padding: 29px 32px; border: 1px solid #e9e4fb; border-radius: 19px; background: linear-gradient(103deg, #fbf9ff 5%, #f0ebff 73%, #ebe5ff); }
+    .hero::before { content: ""; position: absolute; z-index: -1; inset: 0 0 0 49%; background: var(--hero-image, none) center 47% / cover no-repeat; mask-image: linear-gradient(90deg, transparent 0%, black 34%); }
+    .hero-content { max-width: 72%; }
+    .hero-platforms { color: #6343b2; font-size: 12px; font-weight: 700; letter-spacing: .075em; margin-bottom: 12px; }
+    .hero h1 { font-size: clamp(28px, 3.4vw, 47px); line-height: 1.18; letter-spacing: -.055em; }
+    .hero h1 span { color: #6c46dd; }
+    .hero .muted { margin-top: 11px; font-size: 14px; color: #524a72; }
+
+    .card { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 15px; box-shadow: var(--shadow); }
+    .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 13px; margin-bottom: 16px; }
+    .stat { padding: 15px 15px 12px; }
+    .stat-label { display: flex; align-items: center; gap: 8px; color: #4d4b66; font-size: 13px; font-weight: 650; }
+    .stat-icon, .platform-icon { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 10px; color: var(--accent); background: var(--accent-bg); }
+    .stat-icon .icon { width: 16px; height: 16px; }
+    .stat-value { margin-top: 9px; font-size: clamp(22px, 2.3vw, 30px); font-weight: 750; letter-spacing: -.045em; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+    .spark { display: block; width: 100%; height: 30px; margin-top: 7px; }
+    .stat-caption { min-height: 30px; margin-top: 7px; display: flex; align-items: center; }
+
+    .panels { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 15px; margin-bottom: 16px; }
+    .panel { padding: 18px; }
+    .panel-head, .section-heading { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
+    .panel-head .muted, .section-heading .muted { margin-top: 4px; }
+    .trend-figure { margin: 8px 0 0; }
+    .trend-chart { display: block; width: 100%; height: 162px; }
+    .empty-chart { min-height: 162px; display: grid; align-content: center; justify-items: center; gap: 7px; text-align: center; color: var(--muted); font-size: 13px; }
+    .empty-chart .icon { color: #8a73d3; width: 23px; height: 23px; }
+    .mix { display: grid; grid-template-columns: minmax(96px, .75fr) minmax(0, 1fr); align-items: center; gap: 15px; margin: 15px 0; }
+    .donut { width: min(100%, 118px); aspect-ratio: 1; display: grid; place-items: center; border-radius: 50%; background: var(--segments, #f0edf8); }
+    .donut-center { display: grid; align-content: center; justify-items: center; width: 76%; aspect-ratio: 1; border-radius: 50%; background: #fff; }
+    .donut-center strong { max-width: 95%; overflow-wrap: anywhere; text-align: center; font-variant-numeric: tabular-nums; font-size: 15px; }
+    .donut-center span { color: var(--muted); font-size: 10px; }
+    .mix-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+    .mix-list li { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 6px; font-size: 12px; color: #4d4b66; }
+    .dot { width: 7px; height: 7px; background: var(--accent); border-radius: 50%; }
+    .mix-list strong { font-variant-numeric: tabular-nums; }
+    .secondary-stats { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); padding-top: 11px; gap: 10px; }
+    .secondary-stats div { display: grid; gap: 3px; }
+    .secondary-stats strong { font-size: 16px; }
+
+    .section-heading { margin: 0 0 11px; }
+    .account-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; }
+    .account-card { display: flex; align-items: center; gap: 10px; padding: 14px; }
+    .account-card a { display: block; margin-top: 3px; font-size: 12px; text-decoration: none; }
+    .account-card a:hover { text-decoration: underline; }
+    .group-card { margin-top: 16px; }
+    .group-card p { margin-top: 7px; }
+    .notice { margin-bottom: 14px; padding: 10px 12px; border-radius: 9px; background: #f0ecfc; color: #504078; font-size: 13px; }
+    .notice.error { background: #fff0f1; color: #9c3648; }
+
+    .posts-head { align-items: end; }
+    .posts-head h1 { font-size: 26px; }
+    .search { width: min(220px, 100%); }
+    .scroll { width: 100%; overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; min-width: 730px; font-size: 13px; }
+    th, td { padding: 11px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { font-size: 12px; font-weight: 650; color: #55536f; background: #faf9fe; white-space: nowrap; }
+    td { font-variant-numeric: tabular-nums; }
+    td:first-child { min-width: 170px; }
+    td:nth-child(n + 3) { white-space: nowrap; }
+    tr:last-child td { border-bottom: 0; }
+    tr:hover td { background: #fbfaff; }
+    .history-link { font-weight: 650; text-decoration: none; }
+    .history-link:hover { text-decoration: underline; }
+    .history { margin-top: 16px; scroll-margin-top: 15px; }
+    .history .scroll { margin-top: 11px; }
+    .history table { min-width: 500px; }
+    .empty-row { text-align: center; padding: 25px; }
+
+    @media (max-width: 1120px) {
+      .shell { grid-template-columns: 184px minmax(0, 1fr); }
+      main { padding: 21px 22px 32px; }
+      .mix { gap: 9px; }
+    }
+    @media (max-width: 900px) {
+      .shell { grid-template-columns: minmax(0, 1fr); }
+      .sidebar { padding: 11px 19px; gap: 14px; flex-direction: row; align-items: center; border-right: 0; border-bottom: 1px solid var(--line); }
+      .nav { display: flex; flex-wrap: wrap; gap: 3px; }
+      .nav button { padding: 8px 10px; }
+      .brand { padding: 0; }
+      .local { display: none; }
+    }
+    @media (max-width: 650px) {
+      main { padding: 15px 13px 27px; }
+      .sidebar { display: grid; gap: 8px; padding: 11px 13px; }
+      .brand-mark { width: 31px; height: 31px; border-radius: 9px; }
+      .nav button { gap: 6px; padding: 8px 9px; font-size: 12px; }
+      .nav .icon { width: 15px; height: 15px; }
+      .toolbar { flex-wrap: wrap; margin-bottom: 11px; }
+      .toolbar-actions { margin-left: auto; }
+      .hero { min-height: 164px; margin-bottom: 14px; padding: 18px; }
+      .hero::before { inset-inline-start: 41%; opacity: .75; }
+      .hero-content { max-width: 80%; }
+      .hero h1 { font-size: clamp(24px, 6.4vw, 32px); }
+      .hero .muted { font-size: 12px; }
+      .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+      .panels { grid-template-columns: minmax(0, 1fr); gap: 11px; }
+      .panel { padding: 14px; }
+      .account-grid { grid-template-columns: 1fr; gap: 8px; }
+      .posts-head { align-items: stretch; flex-direction: column; }
+    }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; } }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark" data-icon="chart"></span>视频数据看板</div>
+      <nav class="nav" aria-label="看板导航">
+        <button type="button" data-page="overview" aria-current="page"><span data-icon="grid"></span>数据总览</button>
+        <button type="button" data-page="posts"><span data-icon="list"></span>作品列表</button>
+        <button type="button" data-page="platforms"><span data-icon="link"></span>平台入口</button>
+      </nav>
+      <p class="local">数据保存在本机</p>
+    </aside>
+
+    <main>
+      <div class="toolbar">
+        <span class="page-name" id="pageName">数据总览</span>
+        <div class="toolbar-actions">
+          <select class="select" id="platformFilter" aria-label="筛选平台">
+            <option value="">全部平台</option>
+            <option>抖音</option>
+            <option>视频号</option>
+            <option>小红书</option>
+          </select>
+          <button type="button" class="primary" id="syncButton"><span data-icon="refresh"></span>更新平台数据</button>
+        </div>
+      </div>
+      <div class="status" id="syncStatus">
+        <span id="syncMessage" role="status"></span>
+        <details id="syncDetails" hidden>
+          <summary>查看平台更新结果</summary>
+          <ul id="syncResults"></ul>
+        </details>
+      </div>
+      <p class="notice error" id="error" role="alert" hidden></p>
+
+      <section id="overview" aria-label="数据总览">
+        <header class="hero">
+          <div class="hero-content">
+            <p class="hero-platforms">抖音 · 视频号 · 小红书</p>
+            <h1>多平台<span>视频</span>数据看板</h1>
+            <p class="muted">在一个地方查看作品表现和历史数据。</p>
+          </div>
+        </header>
+        <p class="notice" id="emptyNotice" hidden></p>
+        <div class="stats" id="statCards" aria-label="核心指标"></div>
+        <div class="panels">
+          <section class="card panel" aria-labelledby="trendHeading">
+            <div class="panel-head">
+              <div><h2 id="trendHeading">累计播放趋势</h2><p class="muted" id="trendDescription">按采集日期汇总累计播放</p></div>
+            </div>
+            <figure class="trend-figure" id="trendFigure" hidden>
+              <canvas class="trend-chart" id="trendChart" role="img" aria-label="累计播放趋势"></canvas>
+              <figcaption class="muted" id="trendCaption"></figcaption>
+            </figure>
+            <div class="empty-chart" id="trendEmpty"><span data-icon="chart"></span><p>至少需要两个采集日的播放数据才能绘制趋势。</p></div>
+          </section>
+          <section class="card panel" aria-labelledby="mixHeading">
+            <div class="panel-head">
+              <div><h2 id="mixHeading">平台播放分布</h2><p class="muted" id="mixDescription">各平台最新快照的累计播放</p></div>
+            </div>
+            <div class="mix">
+              <div class="donut" id="donut"><div class="donut-center"><strong id="donutTotal">—</strong><span>累计播放</span></div></div>
+              <ul class="mix-list" id="mixList"></ul>
+            </div>
+            <div class="secondary-stats">
+              <div><span class="muted">累计收藏</span><strong id="collectsTotal">—</strong></div>
+              <div><span class="muted">累计分享</span><strong id="sharesTotal">—</strong></div>
+            </div>
+          </section>
+        </div>
+        <section id="platforms" aria-labelledby="platformHeading">
+          <div class="section-heading"><h2 id="platformHeading" tabindex="-1">平台入口</h2></div>
+          <div class="account-grid" id="accountCards"></div>
+        </section>
+        <section class="card panel group-card" aria-labelledby="groupsHeading">
+          <h2 id="groupsHeading">跨平台作品对比</h2>
+          <div id="groups"></div>
+        </section>
+      </section>
+
+      <section id="posts" aria-labelledby="postsHeading" hidden>
+        <div class="section-heading posts-head">
+          <div><h1 id="postsHeading">作品列表</h1><p class="muted">点击作品名称查看历史快照。</p></div>
+          <input type="search" class="search" id="postSearch" placeholder="搜索作品标题" aria-label="搜索作品标题">
+        </div>
+        <div class="card scroll" tabindex="0" role="region" aria-label="作品数据表">
+          <table>
+            <thead><tr><th scope="col">作品</th><th scope="col">平台 / 账号</th><th scope="col">发布时间</th><th scope="col">播放</th><th scope="col">点赞</th><th scope="col">评论</th><th scope="col">收藏</th><th scope="col">分享</th><th scope="col">采集时间</th></tr></thead>
+            <tbody id="postRows"></tbody>
+          </table>
+        </div>
+        <section class="card panel history" id="history" aria-label="作品历史快照" hidden></section>
+      </section>
+    </main>
+  </div>
+  <script>
+    const platforms = [
+      { name: '抖音', color: '#8b64ea', background: '#f2ebff', url: 'https://creator.douyin.com/creator-micro/home' },
+      { name: '视频号', color: '#1ba79a', background: '#e5f8f3', url: 'https://channels.weixin.qq.com/' },
+      { name: '小红书', color: '#ed718c', background: '#fff0f4', url: 'https://creator.xiaohongshu.com/' },
+    ];
+    const metrics = [
+      { key: 'works', label: '作品数', icon: 'grid', color: '#8558ea', background: '#f2ebff' },
+      { key: 'views', label: '累计播放', icon: 'play', color: '#1da6d4', background: '#e6f8fd' },
+      { key: 'likes', label: '累计点赞', icon: 'heart', color: '#eb6884', background: '#ffedf2' },
+      { key: 'comments', label: '累计评论', icon: 'message', color: '#169e88', background: '#e4f8f2' },
+    ];
+    const metricKeys = ['views', 'likes', 'comments', 'collects', 'shares'];
+    const icons = {
+      chart: '<path d="M3 3v17h18M6 15l5-5 4 3 5-7"/>',
+      grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+      list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
+      link: '<path d="M13 5h6v6M19 5l-8 8M17 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h5"/>',
+      refresh: '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 7a7 7 0 0 1 11.8-.9L20 9M4 15l2.1 2.9A7 7 0 0 0 17.9 17"/>',
+      play: '<path d="M8 5.5v13l11-6.5z"/>',
+      heart: '<path d="M20.8 8.5c0 4-8.8 9.5-8.8 9.5S3.2 12.5 3.2 8.5a4.5 4.5 0 0 1 8.8-1.3 4.5 4.5 0 0 1 8.8 1.3Z"/>',
+      message: '<path d="M20 11.5a8 8 0 0 1-8 8H5l1.5-3.3A8 8 0 1 1 20 11.5Z"/><path d="M9 11.5h6"/>',
+    };
+    const $ = selector => document.querySelector(selector);
+    const all = selector => [...document.querySelectorAll(selector)];
+    const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${icons[name]}</svg>`;
+    const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    })[char]);
+    const number = new Intl.NumberFormat('zh-CN');
+    const compact = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 });
+    const format = value => value == null ? '—' : number.format(value);
+    const dateTime = value => String(value).replace('T', ' ');
+    const workKey = row => JSON.stringify([row.platform, row.account, row.post_id]);
+    const accent = item => `--accent:${item.color};--accent-bg:${item.background}`;
+    let snapshots = [];
+    let activeWork = null;
+    let lastRenderedData = null;
+    const chartData = new Map();
+
+    all('[data-icon]').forEach(node => { node.innerHTML = icon(node.dataset.icon); });
+    $('#accountCards').innerHTML = platforms.map(platform => `
+      <article class="card account-card" style="${accent(platform)}">
+        <span class="platform-icon">${icon('link')}</span>
+        <div><h3>${platform.name}</h3><a href="${platform.url}" target="_blank" rel="noopener noreferrer">打开创作者中心 ↗</a></div>
+      </article>`).join('');
+
+    function latest(list) {
+      const works = new Map();
+      for (const row of list) {
+        const key = workKey(row);
+        if (!works.has(key)) works.set(key, row);
+      }
+      return [...works.values()];
+    }
+
+    function total(rows, metric) {
+      const values = rows.map(row => row[metric]).filter(value => value != null);
+      return values.length ? values.reduce((sum, value) => sum + value, 0) : null;
+    }
+
+    function dailySnapshots(rows) {
+      const days = new Map();
+      for (const row of rows) {
+        const day = row.captured_at.slice(0, 10);
+        if (!days.has(day)) days.set(day, new Map());
+        const updates = days.get(day);
+        const key = workKey(row);
+        if (!updates.has(key)) updates.set(key, row);
+      }
+
+      const current = new Map();
+      const totals = Object.fromEntries(metricKeys.map(key => [key, 0]));
+      const coverage = Object.fromEntries(metricKeys.map(key => [key, 0]));
+      return [...days.keys()].sort().map(day => {
+        for (const [key, row] of days.get(day)) {
+          const previous = current.get(key);
+          for (const metric of metricKeys) {
+            totals[metric] += (row[metric] ?? 0) - (previous?.[metric] ?? 0);
+            coverage[metric] += Number(row[metric] != null) - Number(previous?.[metric] != null);
+          }
+          current.set(key, row);
+        }
+        return {
+          day, works: current.size,
+          ...Object.fromEntries(metricKeys.map(key => [key, coverage[key] ? totals[key] : null])),
+        };
+      });
+    }
+
+    function drawChart(canvas, series, color, detailed) {
+      const width = canvas.clientWidth;
+      const height = canvas.clientHeight;
+      if (!width || !height) return;
+      const scale = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(width * scale);
+      canvas.height = Math.round(height * scale);
+      const context = canvas.getContext('2d');
+      context.scale(scale, scale);
+
+      const left = detailed ? 45 : 2;
+      const right = width - (detailed ? 17 : 2);
+      const top = detailed ? 13 : 3;
+      const bottom = height - (detailed ? 26 : 3);
+      const entries = series.filter(item => item.value != null);
+      const highest = Math.max(1, ...entries.map(item => item.value));
+      const step = detailed ? Math.pow(10, Math.floor(Math.log10(highest))) : 1;
+      const maximum = detailed ? Math.ceil(highest / (step / 2)) * (step / 2) : highest;
+      const start = series[0].time;
+      const duration = series.at(-1).time - start || 1;
+      const x = point => left + (right - left) * (point.time - start) / duration;
+      const y = point => bottom - (bottom - top) * point.value / maximum;
+
+      if (detailed) {
+        context.font = '11px system-ui, sans-serif';
+        context.fillStyle = '#686780';
+        context.strokeStyle = '#ecebf4';
+        for (let index = 0; index <= 4; index++) {
+          const level = bottom - (bottom - top) * index / 4;
+          context.beginPath();
+          context.moveTo(left, level);
+          context.lineTo(right, level);
+          context.stroke();
+          context.fillText(compact.format(Math.round(maximum * index / 4)), 0, level + 4);
+        }
+        const ticks = Math.min(width < 350 ? 3 : 5, series.length);
+        for (let i = 0; i < ticks; i++) {
+          const time = start + duration * i / (ticks - 1);
+          const label = new Date(time).toISOString().slice(5, 10);
+          const position = left + (right - left) * i / (ticks - 1);
+          context.textAlign = i === 0 ? 'left' : i === ticks - 1 ? 'right' : 'center';
+          context.fillText(label, position, height - 5);
+        }
+      }
+
+      const gradient = context.createLinearGradient(0, top, 0, bottom);
+      gradient.addColorStop(0, color + '40');
+      gradient.addColorStop(1, color + '04');
+      context.strokeStyle = color;
+      context.lineWidth = detailed ? 2.4 : 1.7;
+      context.lineJoin = 'round';
+      const segments = [];
+      let segment = [];
+      for (const point of series) {
+        if (point.value == null) {
+          if (segment.length) segments.push(segment);
+          segment = [];
+        } else {
+          segment.push(point);
+        }
+      }
+      if (segment.length) segments.push(segment);
+      for (const points of segments) {
+        context.beginPath();
+        context.moveTo(x(points[0]), y(points[0]));
+        for (const point of points.slice(1)) context.lineTo(x(point), y(point));
+        context.stroke();
+        context.lineTo(x(points.at(-1)), bottom);
+        context.lineTo(x(points[0]), bottom);
+        context.closePath();
+        context.fillStyle = gradient;
+        context.fill();
+      }
+      const markers = entries.length <= 12 && detailed ? entries : entries.slice(-1);
+      for (const point of markers) {
+        context.beginPath();
+        context.arc(x(point), y(point), detailed ? 3 : 2, 0, 2 * Math.PI);
+        context.fillStyle = color;
+        context.fill();
+      }
+    }
+
+    const resizeCharts = new ResizeObserver(entries => {
+      for (const { target } of entries) {
+        const data = chartData.get(target);
+        if (data) drawChart(target, ...data);
+      }
+    });
+
+    function plot(canvas, history, metric, color, detailed = false) {
+      const series = history.map(row => ({
+        day: row.day, time: Date.parse(row.day), value: row[metric],
+      }));
+      chartData.set(canvas, [series, color, detailed]);
+      resizeCharts.observe(canvas);
+      drawChart(canvas, series, color, detailed);
+    }
+
+    function renderStats(works, history) {
+      for (const canvas of all('.spark')) {
+        resizeCharts.unobserve(canvas);
+        chartData.delete(canvas);
+      }
+      $('#statCards').innerHTML = metrics.map(metric => {
+        const value = metric.key === 'works' ? works.length : total(works, metric.key);
+        const showSpark = history.filter(row => row[metric.key] != null).length > 1;
+        return `<article class="card stat" style="${accent(metric)}">
+          <p class="stat-label"><span class="stat-icon">${icon(metric.icon)}</span>${metric.label}</p>
+          <p class="stat-value">${format(value)}</p>
+          ${showSpark
+            ? `<canvas class="spark" data-metric="${metric.key}" aria-hidden="true"></canvas>`
+            : `<p class="stat-caption muted">${metric.key === 'works' ? '按平台、账号和作品去重' : '最新快照合计'}</p>`}
+        </article>`;
+      }).join('');
+      for (const metric of metrics) {
+        const canvas = $(`[data-metric="${metric.key}"]`);
+        if (canvas) plot(canvas, history, metric.key, metric.color);
+      }
+    }
+
+    function renderTrend(history) {
+      const available = history.filter(item => item.views != null);
+      const hasTrend = available.length > 1;
+      $('#trendFigure').hidden = !hasTrend;
+      $('#trendEmpty').hidden = hasTrend;
+      if (!hasTrend) return;
+
+      const first = available[0];
+      const last = available.at(-1);
+      const canvas = $('#trendChart');
+      canvas.setAttribute('aria-label', `累计播放趋势，${first.day} 为 ${format(first.views)}，${last.day} 为 ${format(last.views)}`);
+      $('#trendCaption').textContent = '每个采集日按各作品当时的最新记录汇总，作品覆盖范围可能变化。';
+      plot(canvas, history, 'views', '#8057ef', true);
+    }
+
+    function renderMix(rows, selected) {
+      const included = platforms.filter(platform => !selected || platform.name === selected);
+      const breakdown = included.map(platform => ({
+        ...platform, views: total(rows.filter(row => row.platform === platform.name), 'views'),
+      }));
+      const views = total(rows, 'views');
+      let offset = 0;
+      const segments = [];
+      for (const platform of breakdown) {
+        if (!views || !platform.views) continue;
+        const end = offset + platform.views / views * 100;
+        segments.push(`${platform.color} ${offset}% ${end}%`);
+        offset = end;
+      }
+      const donut = $('#donut');
+      if (segments.length) donut.style.setProperty('--segments', `conic-gradient(${segments.join(',')})`);
+      else donut.style.removeProperty('--segments');
+      $('#donutTotal').textContent = format(views);
+      $('#mixDescription').textContent = selected ? `${selected}最新快照的累计播放` : '各平台最新快照的累计播放';
+      $('#mixList').innerHTML = breakdown.map(platform => `
+        <li style="${accent(platform)}"><span class="dot" aria-hidden="true"></span><span>${platform.name}</span><strong>${format(platform.views)}</strong></li>`).join('');
+      $('#collectsTotal').textContent = format(total(rows, 'collects'));
+      $('#sharesTotal').textContent = format(total(rows, 'shares'));
+    }
+
+    function renderGroups(rows) {
+      const grouped = new Map();
+      for (const row of rows) {
+        if (!row.work_group) continue;
+        if (!grouped.has(row.work_group)) grouped.set(row.work_group, []);
+        grouped.get(row.work_group).push(row);
+      }
+      $('#groups').innerHTML = grouped.size
+        ? [...grouped].map(([name, entries]) => `<p><strong>${escape(name)}</strong> <span class="muted">${entries.map(row => `${escape(row.platform)} ${format(row.views)} 播放`).join(' · ')}</span></p>`).join('')
+        : '<p class="muted">暂无已关联的作品。</p>';
+    }
+
+    function renderPosts(rows) {
+      const search = $('#postSearch').value.trim().toLocaleLowerCase('zh-CN');
+      const visibleRows = rows
+        .filter(row => !search || row.title.toLocaleLowerCase('zh-CN').includes(search))
+        .sort((a, b) => b.published_at.localeCompare(a.published_at));
+
+      $('#postRows').innerHTML = visibleRows.length ? visibleRows.map(row => `
+        <tr>
+          <td><a href="#history" class="history-link" data-id="${escape(row.id)}">${escape(row.title)}</a>
+            ${/^https?:\/\//i.test(row.url ?? '') ? `<br><a class="muted" href="${escape(row.url)}" target="_blank" rel="noopener noreferrer">打开作品 ↗</a>` : ''}</td>
+          <td>${escape(row.platform)}<br><span class="muted">${escape(row.account)}</span></td>
+          <td>${escape(row.published_at)}</td>
+          ${metricKeys.map(key => `<td>${format(row[key])}</td>`).join('')}
+          <td>${escape(dateTime(row.captured_at))}</td>
+        </tr>`).join('') : `<tr><td class="muted empty-row" colspan="9">${search ? '暂无匹配的作品。' : '当前平台暂无已采集的作品。'}</td></tr>`;
+      if (activeWork && !visibleRows.some(row => workKey(row) === activeWork)) activeWork = null;
+      renderHistory();
+    }
+
+    function renderHistory() {
+      const container = $('#history');
+      const entries = activeWork ? snapshots.filter(row => workKey(row) === activeWork) : [];
+      container.hidden = !entries.length;
+      if (!entries.length) return;
+      container.innerHTML = `
+        <h2>${escape(entries[0].title)} · 历史快照</h2>
+        <p class="muted">记录的是采集时的累计值。</p>
+        <div class="scroll" tabindex="0" role="region" aria-label="历史快照表">
+          <table>
+            <thead><tr><th scope="col">采集时间</th><th scope="col">播放</th><th scope="col">点赞</th><th scope="col">评论</th><th scope="col">收藏</th><th scope="col">分享</th></tr></thead>
+            <tbody>${entries.map(row => `<tr><td>${escape(dateTime(row.captured_at))}</td>${metricKeys.map(key => `<td>${format(row[key])}</td>`).join('')}</tr>`).join('')}</tbody>
+          </table>
+        </div>`;
+    }
+
+    function selectedRows() {
+      const selected = $('#platformFilter').value;
+      return selected ? snapshots.filter(row => row.platform === selected) : snapshots;
+    }
+
+    function render() {
+      const selected = $('#platformFilter').value;
+      const rows = selectedRows();
+      const works = latest(rows);
+      const history = dailySnapshots(rows);
+      const notice = $('#emptyNotice');
+      notice.hidden = works.length > 0;
+      notice.textContent = `${selected ? selected + '暂无' : '暂无'}已采集的作品。请先在 ego lite 登录创作者后台，再更新平台数据。`;
+      renderStats(works, history);
+      renderTrend(history);
+      renderMix(works, selected);
+      renderGroups(latest(snapshots));
+      renderPosts(works);
+    }
+
+    function renderSync(sync = {}) {
+      const message = sync.message || '等待更新';
+      if ($('#syncMessage').textContent !== message) $('#syncMessage').textContent = message;
+      const results = Object.entries(sync.results || {});
+      $('#syncDetails').hidden = !results.length;
+      $('#syncResults').innerHTML = results.map(([name, result]) => `<li><strong>${escape(name)}</strong> · ${escape(result)}</li>`).join('');
+      $('#syncButton').disabled = Boolean(sync.running);
+    }
+
+    async function refresh() {
+      const response = await fetch('/api/data');
+      if (!response.ok) throw new Error('读取看板数据失败。');
+      const data = await response.json();
+      snapshots = data.snapshots;
+      renderSync(data.sync);
+      const serialized = JSON.stringify(snapshots);
+      if (serialized !== lastRenderedData) {
+        lastRenderedData = serialized;
+        render();
+      }
+    }
+
+    function showError(error) {
+      const notice = $('#error');
+      notice.textContent = error.message;
+      notice.hidden = false;
+    }
+
+    function switchPage(page) {
+      $('#posts').hidden = page !== 'posts';
+      $('#overview').hidden = page === 'posts';
+      const names = { overview: '数据总览', posts: '作品列表', platforms: '平台入口' };
+      $('#pageName').textContent = names[page];
+      for (const button of all('[data-page]')) {
+        if (button.dataset.page === page) button.setAttribute('aria-current', 'page');
+        else button.removeAttribute('aria-current');
+      }
+      if (page === 'platforms') {
+        $('#platformHeading').focus({ preventScroll: true });
+        $('#platforms').scrollIntoView({ block: 'start' });
+      } else {
+        window.scrollTo({ top: 0 });
+      }
+    }
+
+    all('[data-page]').forEach(button => button.addEventListener('click', () => switchPage(button.dataset.page)));
+    $('#platformFilter').addEventListener('change', () => {
+      activeWork = null;
+      render();
+    });
+    $('#postSearch').addEventListener('input', () => renderPosts(latest(selectedRows())));
+    $('#postRows').addEventListener('click', event => {
+      const link = event.target.closest('.history-link');
+      if (!link) return;
+      event.preventDefault();
+      const row = snapshots.find(item => String(item.id) === link.dataset.id);
+      if (!row) return;
+      activeWork = workKey(row);
+      renderHistory();
+      $('#history').scrollIntoView({ block: 'start' });
+    });
+    $('#syncButton').addEventListener('click', async () => {
+      const button = $('#syncButton');
+      button.disabled = true;
+      $('#error').hidden = true;
+      try {
+        const response = await fetch('/api/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || '更新失败。');
+        await refresh();
+      } catch (error) {
+        button.disabled = false;
+        showError(error);
+      }
+    });
+
+    render();
+    refresh().catch(showError);
+    setInterval(() => refresh().catch(() => {}), 5000);
+  </script>
+</body>
+</html>
