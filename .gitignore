@@ -1,0 +1,8 @@
+data/
+reference/data/
+reference/dashboard/data.js
+__pycache__/
+*.pyc
+.env
+*.log
+项目规划.md

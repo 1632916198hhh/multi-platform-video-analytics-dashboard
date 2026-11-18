@@ -1,2 +1,11 @@
-# multi-platform-video-analytics-dashboard
-A local dashboard for analyzing video performance across Douyin, WeChat Channels, and Xiaohongshu.
+# Multi-Platform Video Analytics Dashboard
+
+本地查看抖音、视频号和小红书创作者后台中的作品数据。安装 Python 3 与 ego lite 并完成首次引导，双击 `启动看板.cmd`，在 ego lite 中登录对应创作者后台，再点击「更新平台数据」。数据保存在本机，不需要手工录入。
+
+登录状态由浏览器管理；自动采集使用 ego lite，因此请在 ego lite 中登录各平台。每个平台的更新结果和每条数据的采集时间会显示在看板中。平台页面改版、登录过期或接口变化可能导致更新失败；失败时保留上次成功的数据。
+
+抖音通过内容管理页读取作品并尝试自动翻页，数量与平台总数核对后才标记成功。小红书和视频号的历史及分页仍未完成，现有采集器只处理近期第一页；不要将其显示数据理解为全部作品。平台没有提供的指标显示为 `—`。趋势需要多次成功采集。
+
+项目的 `reference` 目录包含改编自 https://github.com/JaelChen/video-data-dashboard 的采集与入库代码，原作者版权声明与 MIT 许可证保留在 `reference/LICENSE`。本地数据库、原始采集文件等位于 `data/` 与 `reference/data/`，不应上传 GitHub。备份时先退出程序，再复制这两个目录。
+
+平台按钮目前打开创作者中心，自动识别个人主页并跳转还未实现。GitHub 仓库只保存代码，不等于在线部署或数据同步。
